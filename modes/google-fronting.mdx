@@ -1,0 +1,62 @@
+---
+title: 'Google Fronting mode: Cloud Run via Google CDN'
+description: 'Route traffic through your own Google Cloud Run service by connecting to a Google IP with SNI set to google.com and Host pointing to your Cloud Run URL.'
+---
+
+Google Fronting mode lets you use your own Google Cloud Run service as a relay while hiding behind Google's CDN. The proxy connects to a Google frontend IP with `SNI=google.com` (or the configured `front_domain`), but sets the `Host` header to your Cloud Run service URL. Google's edge routes the encrypted request to your Cloud Run service, which fetches the real target and returns the response.
+
+This mode does not intercept or decrypt HTTPS traffic. It provides a raw TCP tunnel through a WebSocket, so the full TLS session from the browser reaches your Cloud Run relay untouched.
+
+## How it works
+
+<Steps>
+  <Step title="Browser sends CONNECT or HTTP request">
+    Your browser connects to the local proxy. HTTPS destinations trigger a `CONNECT` request; plain HTTP arrives as a standard request.
+  </Step>
+  <Step title="Proxy opens a fronted TLS connection">
+    The proxy opens a TLS connection to `google_ip` (default: `216.239.38.120`) with `server_hostname` set to `front_domain` (default: `www.google.com`). Deep packet inspection sees only the SNI value — a legitimate Google domain.
+  </Step>
+  <Step title="Host header routes to Cloud Run">
+    Inside the encrypted tunnel the proxy sends an HTTP `Host` header containing your `worker_host` — the Cloud Run service URL. Google's CDN routes the request to your service.
+  </Step>
+  <Step title="WebSocket tunnel for HTTPS">
+    For `CONNECT` requests the proxy performs a WebSocket upgrade to establish a bidirectional byte stream. Raw TCP data (the browser's TLS handshake and application bytes) flows through the WebSocket to your Cloud Run relay.
+  </Step>
+  <Step title="HTTP forwarding for plain HTTP">
+    For plain HTTP requests the proxy wraps the raw HTTP request in a `POST` to the relay's `/forward` endpoint and returns the response body to the browser.
+  </Step>
+</Steps>
+
+## What you need
+
+- A Google Cloud Run service that acts as a relay. The service must handle WebSocket connections at `/tunnel?host=...&port=...` and HTTP forwarding at `/forward`.
+- The public hostname of the Cloud Run service, set as `worker_host` in your config.
+
+## Configuration
+
+```json
+{
+  "mode": "google_fronting",
+  "google_ip": "216.239.38.120",
+  "front_domain": "www.google.com",
+  "worker_host": "your-service-abc123-uc.a.run.app",
+  "auth_key": "your-secret-password-here",
+  "listen_host": "127.0.0.1",
+  "listen_port": 8085,
+  "socks5_enabled": true,
+  "socks5_port": 1080,
+  "log_level": "INFO",
+  "verify_ssl": true
+}
+```
+
+| Field | Description |
+|---|---|
+| `google_ip` | Google frontend IP to connect to. Default: `216.239.38.120`. |
+| `front_domain` | SNI value sent in the TLS handshake. Must be a domain Google serves. Default: `www.google.com`. |
+| `worker_host` | Hostname of your Cloud Run relay. Sent as the HTTP `Host` header inside the encrypted tunnel. |
+| `auth_key` | Shared secret validated by your Cloud Run service. |
+
+<Note>
+  No CA certificate is needed in this mode. The proxy does not decrypt HTTPS traffic — it pipes raw TLS bytes between the browser and your Cloud Run relay.
+</Note>

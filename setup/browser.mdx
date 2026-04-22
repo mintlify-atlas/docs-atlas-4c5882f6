@@ -1,0 +1,112 @@
+---
+title: 'Configure your browser to use the proxy'
+description: 'Point your browser or system at the local HTTP proxy on 127.0.0.1:8085 or the SOCKS5 listener on 127.0.0.1:1080 to route traffic through the relay.'
+---
+
+Once MasterHttpRelayVPN is running, you need to tell your browser or operating system to send traffic through it. The proxy exposes two listeners by default: an HTTP proxy on port `8085` and a SOCKS5 proxy on port `1080`. Use whichever your application supports.
+
+<Note>
+  When using `apps_script` mode, the proxy performs a local MITM to handle HTTPS. You must install the CA certificate or your browser will show security warnings on every site. See [Install the MITM CA certificate](/setup/certificate) before browsing.
+</Note>
+
+## Browser and system setup
+
+<Tabs>
+  <Tab title="Firefox">
+    Firefox has its own proxy settings independent of the operating system.
+
+    <Steps>
+      <Step title="Open Network Settings">
+        Go to **Settings** → **General**. Scroll to the bottom and click **Settings…** in the **Network Settings** section.
+      </Step>
+
+      <Step title="Select Manual proxy configuration">
+        Choose **Manual proxy configuration**.
+      </Step>
+
+      <Step title="Enter the proxy address">
+        Fill in the fields:
+
+        - **HTTP Proxy:** `127.0.0.1` — **Port:** `8085`
+        - Check **Also use this proxy for HTTPS**
+
+        If you prefer SOCKS5, enter `127.0.0.1` and port `1080` in the **SOCKS Host** field instead, and select **SOCKS v5**.
+      </Step>
+
+      <Step title="Save and test">
+        Click **OK**. Open any website to verify traffic is routing through the proxy.
+      </Step>
+    </Steps>
+
+    <Tip>
+      [FoxyProxy](https://addons.mozilla.org/en-US/firefox/addon/foxyproxy-standard/) is a Firefox extension that lets you switch between proxy profiles with one click, so you can route only specific sites through MasterHttpRelayVPN.
+    </Tip>
+  </Tab>
+
+  <Tab title="Chrome / Edge">
+    Chrome and Edge delegate proxy settings to the operating system. You configure the system proxy and both browsers pick it up automatically.
+
+    <Steps>
+      <Step title="Open Windows proxy settings">
+        Go to **Windows Settings** → **Network & Internet** → **Proxy**.
+      </Step>
+
+      <Step title="Enable Manual proxy setup">
+        Under **Manual proxy setup**, toggle **Use a proxy server** to on.
+      </Step>
+
+      <Step title="Enter the proxy address">
+        Set the address to `127.0.0.1` and the port to `8085`. Click **Save**.
+      </Step>
+
+      <Step title="Fully close and reopen the browser">
+        Chrome and Edge cache proxy and certificate settings. After making changes, close all browser windows — including any background processes visible in Task Manager or the system tray — then reopen the browser.
+      </Step>
+    </Steps>
+
+    <Tip>
+      [SwitchyOmega](https://chrome.google.com/webstore/detail/proxy-switchyomega/) is a Chrome and Edge extension that lets you define multiple proxy profiles and switch between them without touching system settings.
+    </Tip>
+  </Tab>
+
+  <Tab title="System-wide">
+    You can route all traffic from every application on your machine through the proxy by setting a system-wide proxy. This is useful for apps that do not have their own proxy settings.
+
+    <Tabs>
+      <Tab title="Windows">
+        Follow the same steps as the Chrome / Edge tab above. All applications that respect the system proxy — including most desktop apps — will route through `127.0.0.1:8085`.
+      </Tab>
+
+      <Tab title="macOS">
+        Go to **System Settings** → **Network** → select your active connection → **Details…** → **Proxies**.
+
+        - Enable **Web Proxy (HTTP)** and enter `127.0.0.1` / `8085`.
+        - Enable **Secure Web Proxy (HTTPS)** and enter the same values.
+        - Click **OK** and then **Apply**.
+      </Tab>
+
+      <Tab title="Linux">
+        Set the `http_proxy` and `https_proxy` environment variables for the current session:
+
+        ```bash
+        export http_proxy="http://127.0.0.1:8085"
+        export https_proxy="http://127.0.0.1:8085"
+        ```
+
+        For GNOME desktop, open **Settings** → **Network** → **Network Proxy** → **Manual** and enter `127.0.0.1` with port `8085` for both HTTP and HTTPS.
+      </Tab>
+    </Tabs>
+  </Tab>
+</Tabs>
+
+## Using SOCKS5
+
+Applications that support SOCKS5 natively — such as curl, Git, Telegram, and many torrent clients — can connect directly to the SOCKS5 listener on `127.0.0.1:1080` instead of the HTTP proxy. SOCKS5 handles both TCP and UDP and requires no additional configuration beyond specifying the address and port in the application's proxy settings.
+
+```bash
+curl --socks5 127.0.0.1:1080 https://example.com
+```
+
+<Tip>
+  SOCKS5 is often faster than HTTP proxy for non-browser applications because it avoids HTTP proxy overhead. Use it wherever the application offers it as an option.
+</Tip>

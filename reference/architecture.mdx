@@ -1,0 +1,110 @@
+---
+title: "MasterHttpRelayVPN architecture deep dive"
+description: "A detailed walkthrough of every subsystem in MasterHttpRelayVPN: request flow, connection pooling, HTTP/2 multiplexing, MITM engine, and SNI rewriting."
+---
+
+MasterHttpRelayVPN sits between your browser and the internet as a local proxy. Every request your browser makes passes through the proxy, which wraps it inside traffic that looks like a normal connection to Google. The network firewall or DPI system inspects the TLS handshake and sees an allowed domain; the real destination is hidden inside the encrypted payload and only decoded by a relay you control on Google's infrastructure.
+
+## Traffic flow
+
+```
+┌─────────┐     ┌──────────────┐     ┌─────────────┐     ┌──────────┐
+│ Browser  │────►│ Local Proxy  │────►│ CDN / Google │────►│  Relay   │──► Internet
+│          │◄────│ (this tool)  │◄────│  (fronted)   │◄────│ Endpoint │◄──
+└─────────┘     └──────────────┘     └─────────────┘     └──────────┘
+                  HTTP/CONNECT         TLS (SNI: ok)        Fetch target
+                  MITM (optional)      Host: relay          Return response
+```
+
+1. Your browser sends an HTTP or HTTPS request to the local proxy.
+2. The proxy disguises the request as Google traffic by connecting to a Google IP with an innocuous TLS SNI (`www.google.com`).
+3. Inside the encrypted tunnel, the HTTP `Host` header routes to your relay endpoint.
+4. The relay (a Google Apps Script function or a Cloudflare Worker) fetches the actual target website.
+5. The response travels back through the same path to your browser.
+
+## File-by-file breakdown
+
+| File | Role |
+|------|------|
+| `main.py` | Entry point. Parses CLI arguments, loads `config.json`, validates required keys, auto-installs the MITM CA if needed, and hands off to `ProxyServer`. |
+| `proxy_server.py` | Handles incoming browser connections over HTTP and SOCKS5. Decides the routing strategy for each request: direct tunnel, SNI-rewrite tunnel, MITM relay, or plain forward. |
+| `domain_fronter.py` | CDN relay engine. Implements all four relay modes, manages the TLS connection pool, runs the batch collector, and handles request coalescing. |
+| `h2_transport.py` | HTTP/2 multiplexed transport. Maintains one persistent TLS connection over which all relay requests run as independent H2 streams. |
+| `mitm.py` | MITM certificate engine. Generates a self-signed CA on first run and issues per-host leaf certificates on demand, used in `apps_script` mode. |
+| `cert_installer.py` | Cross-platform CA installer. Installs the MITM CA into the OS trust store on Windows, macOS, and Linux, plus Firefox's NSS store. |
+| `ws.py` | WebSocket frame encoder and decoder. Used by the `tunnel()` method in `domain_fronter.py` to wrap raw TCP bytes in WebSocket frames for modes 1–3. |
+| `Code.gs` | Google Apps Script relay. Runs on Google's servers. Receives JSON relay requests from the proxy, fetches the target URL with `UrlFetchApp`, and returns the response. |
+
+## Key subsystems
+
+### Connection pool
+
+`domain_fronter.py` maintains a pool of pre-opened TLS connections to the Google infrastructure IP. The pool keeps up to **50 connections** alive, each with a TTL of 45 seconds. A background maintenance task runs every 3 seconds to purge expired connections and refill the pool to a minimum of 15 idle connections.
+
+When the pool is empty, the proxy opens a new connection immediately and triggers a background refill of 8 connections in parallel. The intent is to eliminate TLS handshake latency for sequential requests by always having a warm connection ready.
+
+### HTTP/2 multiplexing
+
+When the `h2` Python package is installed, `domain_fronter.py` instantiates an `H2Transport` object (`h2_transport.py`) that connects to the Google IP over a **single** persistent TLS connection negotiated with ALPN `h2`. All relay requests then become independent HTTP/2 streams on that one connection, running fully concurrently without the per-request TLS overhead of the H1 pool.
+
+The H2 connection is configured with:
+- A 16 MB connection-level flow control window.
+- A 1 MB per-stream initial window size.
+- Server push disabled.
+- `TCP_NODELAY` on the underlying socket to prevent Nagle's algorithm from delaying small H2 frames.
+
+When H2 is available, it is always preferred. If the H2 connection is lost, the proxy automatically falls back to the HTTP/1.1 pool.
+
+### Request batching
+
+The proxy uses a two-tier batch window to group concurrent relay calls into a single Apps Script `fetchAll()` request:
+
+- **Micro-window (5 ms):** A single isolated request (for example, a link click) waits only 5 ms before being dispatched alone.
+- **Macro-window (50 ms):** If a second request arrives within the micro-window — indicating a burst, such as a browser loading many sub-resources — the collector extends the wait to 50 ms to accumulate as many requests as possible, up to a maximum batch size of 50.
+
+This batching strategy reduces the total number of round-trips to Apps Script dramatically during page loads. If the Apps Script relay does not support the batch endpoint (old `Code.gs`), the proxy automatically falls back to single requests and disables batching for the session.
+
+### Request coalescing
+
+When multiple concurrent `GET` requests arrive for the exact same URL (and none carry a `Range` header), the proxy deduplicates them: only one relay call is made, and all waiting requests receive the same response when it returns. This prevents redundant quota consumption when a browser opens several tabs to the same resource simultaneously.
+
+`Range` requests are explicitly excluded from coalescing because parallel range downloads must each reach the relay independently.
+
+### Response cache
+
+`proxy_server.py` maintains a 50 MB LRU in-memory cache for static `GET` responses. The cache TTL is derived from the response's `Cache-Control: max-age` header. When no `Cache-Control` is present, a heuristic assigns TTLs by file extension:
+
+- CSS, JS, fonts, images: 1 hour
+- Text/CSS or JavaScript by content-type: 30 minutes
+- HTML and JSON: not cached
+
+Only unauthenticated `GET` requests for static assets are eligible. Requests carrying `Cookie`, `Authorization`, `Range`, `If-None-Match`, or `Cache-Control` headers bypass the cache entirely.
+
+### SNI rewriting for YouTube and Google services
+
+In `apps_script` mode, many Google-owned domains have their SNI blocked by DPI systems in some networks. `proxy_server.py` maintains a built-in list of affected domain suffixes:
+
+- `youtube.com`, `youtu.be`, `youtube-nocookie.com`
+- `ytimg.com`, `ggpht.com`, `gvt1.com`, `gvt2.com`
+- `doubleclick.net`, `googlesyndication.com`, `googleadservices.com`
+- `google-analytics.com`, `googletagmanager.com`, `googletagservices.com`
+- `fonts.googleapis.com`
+
+When a CONNECT request targets one of these domains, the proxy performs an SNI-rewrite tunnel: it MITM-decrypts the TLS session from the browser, then opens a new outbound TLS connection to `google_ip` with `server_hostname` set to `front_domain` (for example, `www.google.com`). The ISP's DPI sees only the safe SNI while the actual data flows to the YouTube or Google service CDN edge.
+
+### MITM certificate engine
+
+`apps_script` mode requires the proxy to decrypt HTTPS traffic locally before it can relay the HTTP request through Apps Script. On first startup, `mitm.py` generates a self-signed CA key pair and writes it to `ca/ca.crt` and `ca/ca.key`. For each HTTPS destination, the MITM engine issues a leaf certificate signed by that CA on demand. Your browser trusts all of these leaf certificates once you install the CA into your OS trust store.
+
+The proxy auto-detects whether the CA is trusted on startup (unless `--no-cert-check` is passed) and attempts to install it automatically. If auto-install fails, you can run `python3 main.py --install-cert` manually, or follow the manual installation steps in the setup guide.
+
+### SOCKS5 listener
+
+`proxy_server.py` runs a SOCKS5 server on a separate port (default `1080`) alongside the HTTP proxy. It supports:
+
+- SOCKS5 with no-auth negotiation (`method 0x00`).
+- IPv4 addresses (`ATYP 0x01`).
+- Domain names (`ATYP 0x03`).
+- IPv6 addresses (`ATYP 0x04`).
+
+After the handshake, the SOCKS5 connection is handed to the same `_handle_target_tunnel` handler used by HTTP CONNECT, so all routing logic — direct tunnels, SNI-rewrite tunnels, and MITM relays — applies equally to SOCKS5 traffic.

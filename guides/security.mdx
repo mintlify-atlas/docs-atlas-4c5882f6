@@ -1,0 +1,124 @@
+---
+title: "Security considerations for MasterHttpRelayVPN"
+description: "Understand the MITM certificate model, how to protect your auth key and CA folder, and what network exposure risks to watch out for before deploying."
+---
+
+MasterHttpRelayVPN routes your traffic through Google's infrastructure by performing local HTTPS interception and then relaying the decrypted requests through an Apps Script endpoint. This design is effective for bypassing censorship, but it comes with security responsibilities you should understand before using the tool in any sensitive context.
+
+## Protecting your configuration
+
+<CardGroup cols={2}>
+  <Card title="Never share config.json" icon="file-lock">
+    Your `config.json` contains the `auth_key` password that authenticates every request to your Apps Script relay. Anyone who obtains this file can send traffic through your relay and consume your Google account's Apps Script quota.
+  </Card>
+  <Card title="Change the default AUTH_KEY" icon="key">
+    The `Code.gs` file ships with a placeholder value for `AUTH_KEY`. **Change it to a strong random password before deploying.** Leaving the default in place means anyone who reads the repository source code can use your relay.
+  </Card>
+  <Card title="Never share the ca/ folder" icon="folder-lock">
+    The `ca/` directory contains your local CA's private key (`ca/ca.key`). Anyone with this file can sign certificates that your browser trusts, enabling them to intercept your HTTPS traffic silently.
+  </Card>
+  <Card title="Keep listen_host as 127.0.0.1" icon="shield">
+    The default `listen_host` of `127.0.0.1` restricts the proxy to connections from your own machine only. Do not change this without understanding the exposure it creates.
+  </Card>
+</CardGroup>
+
+## The local MITM certificate model
+
+In `apps_script` mode the proxy performs man-in-the-middle (MITM) interception of your HTTPS traffic. Understanding exactly what this means helps you make informed decisions about how and where you run it.
+
+<Steps>
+  <Step title="A local CA is generated on first run">
+    When you first start the proxy in `apps_script` mode, it creates a certificate authority in the `ca/` folder:
+
+    - `ca/ca.crt` — the public CA certificate you install in your browser
+    - `ca/ca.key` — the private key used to sign per-host certificates
+
+    This CA is generated locally on your machine and is unique to your installation.
+  </Step>
+  <Step title="Per-host certificates are signed on demand">
+    When your browser connects to an HTTPS site, the proxy generates a certificate for that hostname on the fly, signed by your local CA. Your browser trusts it because you installed the CA as a trusted root.
+  </Step>
+  <Step title="Traffic is decrypted locally, then re-encrypted toward the relay">
+    The proxy decrypts your browser's TLS session on your machine, reads the HTTP request in plain text, then re-encrypts it inside a JSON payload that is sent to your Apps Script relay over a new TLS connection to Google's infrastructure.
+
+    **This decryption happens entirely on your own computer.** No third party sees your plaintext traffic — the relay only ever handles the re-encrypted JSON payload and the target server's response.
+  </Step>
+</Steps>
+
+<Warning>
+  The `ca/` folder must be protected with the same care as a private key. If someone else obtains `ca/ca.key`, they can silently intercept all HTTPS traffic on any machine that trusts your CA certificate. Do not sync this folder to cloud storage or include it in version control.
+</Warning>
+
+### Resetting the CA
+
+If you believe your CA private key has been compromised, or if you simply want to start fresh:
+
+1. Delete the entire `ca/` folder.
+2. Remove the old `ca/ca.crt` from your browser and OS trust stores.
+3. Run the proxy again — it will generate a new CA automatically.
+4. Reinstall the new `ca/ca.crt` following the [certificate installation guide](/setup/certificate).
+
+```bash
+rm -rf ca/
+python3 main.py
+```
+
+## Auth key security
+
+The `auth_key` in `config.json` is sent with every relay request to your Apps Script deployment. `Code.gs` rejects any request where the key does not match its `AUTH_KEY` constant, returning `{"e": "unauthorized"}`.
+
+<CardGroup cols={2}>
+  <Card title="Use a strong random password" icon="dice">
+    Choose a long random string — not a dictionary word or the default placeholder. A 32-character alphanumeric password is a practical minimum. You can generate one with:
+
+    ```bash
+    python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+    ```
+  </Card>
+  <Card title="Keep the key out of version control" icon="git-branch">
+    If you fork or copy the repository, make sure `config.json` is listed in `.gitignore`. The file contains your auth key and should never be committed to a public repository.
+  </Card>
+</CardGroup>
+
+## Network exposure
+
+<Tabs>
+  <Tab title="Localhost only (recommended)">
+    The default configuration binds the proxy to `127.0.0.1`, which means only processes running on your own machine can use it:
+
+    ```json
+    {
+      "listen_host": "127.0.0.1",
+      "listen_port": 8085,
+      "socks5_port": 1080
+    }
+    ```
+
+    This is the safe default for personal use. No other device on your network can connect to the proxy.
+  </Tab>
+  <Tab title="All interfaces (understand the risk)">
+    Setting `listen_host` to `0.0.0.0` makes the proxy accept connections from any device on your local network:
+
+    ```json
+    {
+      "listen_host": "0.0.0.0"
+    }
+    ```
+
+    <Warning>
+      Any device that can reach your machine — including other computers on the same Wi-Fi network — can route traffic through your proxy and consume your Apps Script quota. Only do this if you intentionally want to share the proxy with other devices you control, and ensure your network firewall restricts access appropriately.
+    </Warning>
+  </Tab>
+</Tabs>
+
+## Legal and service compliance
+
+<Info>
+  MasterHttpRelayVPN is provided for educational, testing, and research purposes. You are solely responsible for how you use it.
+</Info>
+
+Before using the tool, consider the following:
+
+- **Local laws:** You are responsible for ensuring your use of censorship-circumvention software complies with the laws of your country or jurisdiction. Laws vary widely and change over time.
+- **Google Terms of Service:** When you deploy `Code.gs` to Google Apps Script, your usage is subject to [Google's Terms of Service](https://policies.google.com/terms), the [Apps Script acceptable use policy](https://developers.google.com/apps-script/guides/services/quotas), and Google's platform quotas. Misuse — including using the relay for high-volume automated traffic or in ways that violate Google's policies — may result in suspension or termination of your Google account or your Apps Script deployments.
+- **No warranty:** The software is provided "AS IS" without any express or implied warranty. The developers and contributors are not responsible for any damages resulting from its use.

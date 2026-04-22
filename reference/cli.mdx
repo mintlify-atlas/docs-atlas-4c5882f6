@@ -1,0 +1,216 @@
+---
+title: "CLI reference for MasterHttpRelayVPN"
+description: "Every flag and environment variable accepted by MasterHttpRelayVPN's command-line interface, with examples and expected output for each."
+---
+
+MasterHttpRelayVPN is started from the command line with `python3 main.py`. All flags are optional — the proxy reads its configuration from `config.json` by default and begins listening immediately. You can override any config value at startup without editing the file by passing a flag or setting an environment variable.
+
+The current release is **version `1.0.0`**, which you can confirm at any time:
+
+```bash
+python3 main.py --version
+# domainfront-tunnel 1.0.0
+```
+
+## Flags
+
+### `-c / --config PATH`
+
+Load the configuration file from `PATH` instead of the default `config.json`.
+
+```bash
+python3 main.py -c /etc/masterhttp/production.json
+```
+
+| Detail | Value |
+|--------|-------|
+| Default | `config.json` (in the current working directory) |
+| Environment variable | `DFT_CONFIG` |
+
+---
+
+### `-p / --port PORT`
+
+Override the HTTP proxy listen port set in `config.json`. The value must be an integer.
+
+```bash
+python3 main.py -p 9090
+# HTTP proxy listening on 127.0.0.1:9090
+```
+
+| Detail | Value |
+|--------|-------|
+| Default | value from `listen_port` in config (typically `8085`) |
+| Environment variable | `DFT_PORT` |
+
+---
+
+### `--host HOST`
+
+Override the network interface the HTTP proxy binds to. Use `0.0.0.0` to accept connections from other devices on your network.
+
+```bash
+python3 main.py --host 0.0.0.0
+```
+
+<Warning>
+  Binding to `0.0.0.0` exposes the proxy to your entire local network. Keep
+  `listen_host` as `127.0.0.1` unless you intentionally want to share the proxy.
+</Warning>
+
+| Detail | Value |
+|--------|-------|
+| Default | value from `listen_host` in config (typically `127.0.0.1`) |
+| Environment variable | `DFT_HOST` |
+
+---
+
+### `--socks5-port PORT`
+
+Override the SOCKS5 listener port. Has no effect when SOCKS5 is disabled.
+
+```bash
+python3 main.py --socks5-port 1081
+```
+
+| Detail | Value |
+|--------|-------|
+| Default | value from `socks5_port` in config (typically `1080`) |
+| Environment variable | `DFT_SOCKS5_PORT` |
+
+---
+
+### `--disable-socks5`
+
+Disable the built-in SOCKS5 listener entirely. Only the HTTP proxy will run.
+
+```bash
+python3 main.py --disable-socks5
+```
+
+This flag takes no value. It overrides `socks5_enabled: true` in `config.json`.
+
+---
+
+### `--log-level LEVEL`
+
+Set the verbosity of log output. Accepted values are `DEBUG`, `INFO`, `WARNING`, and `ERROR`.
+
+```bash
+python3 main.py --log-level DEBUG
+```
+
+Use `DEBUG` to troubleshoot connection issues. Use `ERROR` in production to reduce noise. The default when nothing is specified is `INFO`.
+
+| Detail | Value |
+|--------|-------|
+| Default | value from `log_level` in config (typically `INFO`) |
+| Environment variable | `DFT_LOG_LEVEL` |
+
+---
+
+### `-v / --version`
+
+Print the program name and version string, then exit immediately.
+
+```bash
+python3 main.py -v
+# domainfront-tunnel 1.0.0
+```
+
+---
+
+### `--install-cert`
+
+Install the MITM CA certificate into your operating system's trust store and exit. This is only relevant in `apps_script` mode, where the proxy must decrypt HTTPS traffic locally.
+
+```bash
+python3 main.py --install-cert
+```
+
+<Note>
+  On startup in `apps_script` mode, the proxy already attempts to install the
+  certificate automatically. Use `--install-cert` when auto-install fails
+  (for example, when you need to re-run with administrator or `sudo` privileges).
+</Note>
+
+---
+
+### `--no-cert-check`
+
+Skip the automatic CA trust check that normally runs on startup in `apps_script` mode. The proxy will start without verifying whether the certificate is installed.
+
+```bash
+python3 main.py --no-cert-check
+```
+
+## Command examples
+
+<CodeGroup>
+
+```bash Normal start
+python3 main.py
+```
+
+```bash Custom config file
+python3 main.py -c /path/to/config.json
+```
+
+```bash Different HTTP port
+python3 main.py -p 9090
+```
+
+```bash Different SOCKS5 port
+python3 main.py --socks5-port 1081
+```
+
+```bash Disable SOCKS5 entirely
+python3 main.py --disable-socks5
+```
+
+```bash Verbose debug logging
+python3 main.py --log-level DEBUG
+```
+
+```bash Install MITM CA certificate and exit
+python3 main.py --install-cert
+```
+
+```bash Skip CA check on startup
+python3 main.py --no-cert-check
+```
+
+```bash Combine flags
+python3 main.py -c custom.json -p 9090 --log-level DEBUG
+```
+
+</CodeGroup>
+
+## Environment variables
+
+You can configure the proxy entirely through environment variables — useful for containers, systemd units, or CI environments where you cannot pass flags directly.
+
+| Variable | Equivalent flag | Description |
+|----------|-----------------|-------------|
+| `DFT_CONFIG` | `-c / --config` | Path to the config file |
+| `DFT_AUTH_KEY` | _(config key)_ | Override `auth_key` without editing `config.json` |
+| `DFT_SCRIPT_ID` | _(config key)_ | Override `script_id` without editing `config.json` |
+| `DFT_PORT` | `-p / --port` | Override the HTTP proxy listen port |
+| `DFT_HOST` | `--host` | Override the HTTP proxy bind address |
+| `DFT_SOCKS5_PORT` | `--socks5-port` | Override the SOCKS5 listen port |
+| `DFT_LOG_LEVEL` | `--log-level` | Override the log verbosity |
+
+<Tip>
+  CLI flags always win over environment variables, which always win over
+  `config.json`. This lets you set a base config file and override individual
+  values per-environment without duplicating the whole file.
+</Tip>
+
+### Example: running with environment variables
+
+```bash
+DFT_AUTH_KEY=my-secret \
+DFT_PORT=9090 \
+DFT_LOG_LEVEL=WARNING \
+python3 main.py
+```

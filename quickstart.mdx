@@ -1,80 +1,175 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Get started with MasterHttpRelayVPN"
+description: "Set up MasterHttpRelayVPN end-to-end using the free Google Apps Script relay mode — no server or VPS required, just a Google account and Python."
 ---
 
-## Get started in three steps
+This guide walks you through the complete setup for `apps_script` mode, the recommended default for new users. By the end you will have a working local proxy that routes all browser traffic through Google's infrastructure.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
 
-### Step 1: Set up your local environment
+<Step title="Download the project">
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+Clone the repository and install the Python dependencies:
 
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+```bash
+git clone -b python_testing https://github.com/masterking32/MasterHttpRelayVPN.git
+cd MasterHttpRelayVPN
+pip install -r requirements.txt
+```
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+If you cannot reach PyPI directly (for example, because it is blocked), use this mirror instead:
+
+```bash
+pip install -r requirements.txt -i https://mirror-pypi.runflare.com/simple/ --trusted-host mirror-pypi.runflare.com
+```
 </Note>
+
+Alternatively, download the ZIP archive from [GitHub](https://github.com/masterking32/MasterHttpRelayVPN/tree/python_testing) and extract it manually.
+
+</Step>
+
+<Step title="Deploy the Google relay">
+
+The relay is a free Google Apps Script web app that fetches websites on your behalf. Follow these steps to deploy it:
+
+1. Open [script.google.com](https://script.google.com) and sign in with your Google account.
+2. Click **New project**.
+3. Delete all the default code in the editor.
+4. Open `Code.gs` from the project folder, copy everything, and paste it into the Apps Script editor.
+5. Find this line and change the password to something only you know:
+
+```javascript
+const AUTH_KEY = "your-secret-password-here";
+```
+
+6. Click **Deploy** → **New deployment**.
+7. Set the deployment type to **Web app**.
+8. Configure the access settings:
+   - **Execute as:** Me
+   - **Who has access:** Anyone
+9. Click **Deploy**.
+10. Copy the **Deployment ID** — it is a long random string. You will need it in the next step.
+
+<Warning>
+You must change `AUTH_KEY` before deploying. Leaving it as the default value exposes your relay to anyone who finds it. Use the same password in `config.json` in the next step.
+</Warning>
+
+</Step>
+
+<Step title="Configure">
+
+Copy the example config file and fill in your values:
+
+```bash
+cp config.example.json config.json
+```
+
+Open `config.json` in a text editor and update `script_id` and `auth_key`:
+
+```json
+{
+  "mode": "apps_script",
+  "google_ip": "216.239.38.120",
+  "front_domain": "www.google.com",
+  "script_id": "YOUR_APPS_SCRIPT_DEPLOYMENT_ID",
+  "auth_key": "CHANGE_ME_TO_A_STRONG_SECRET",
+  "listen_host": "127.0.0.1",
+  "listen_port": 8085,
+  "socks5_enabled": true,
+  "socks5_host": "127.0.0.1",
+  "socks5_port": 1080,
+  "log_level": "INFO",
+  "verify_ssl": true
+}
+```
+
+- **`script_id`** — paste the Deployment ID you copied in the previous step
+- **`auth_key`** — the same password you set in `Code.gs`
+
+</Step>
+
+<Step title="Run the proxy">
+
+Start the proxy:
+
+```bash
+python3 main.py
+```
+
+You should see output similar to this:
+
+```
+HH:MM:SS [Main        ] INFO    DomainFront Tunnel starting (mode: apps_script)
+HH:MM:SS [Main        ] INFO    Apps Script relay : SNI=www.google.com → script.google.com
+HH:MM:SS [Main        ] INFO    Script ID         : <your deployment id>
+HH:MM:SS [Main        ] INFO    HTTP proxy         : 127.0.0.1:8085
+HH:MM:SS [Main        ] INFO    SOCKS5 proxy       : 127.0.0.1:1080
+```
+
+The proxy is now running and ready to accept connections.
+
+</Step>
+
+<Step title="Configure your browser">
+
+Point your browser at the local proxy:
+
+- **HTTP proxy:** `127.0.0.1` port `8085`
+- **SOCKS5 proxy (optional):** `127.0.0.1` port `1080`
+
+<Tabs>
+  <Tab title="Firefox">
+    1. Open **Settings** → **General** → **Network Settings**.
+    2. Select **Manual proxy configuration**.
+    3. Enter `127.0.0.1` and port `8085` in the **HTTP Proxy** field.
+    4. Check **Also use this proxy for HTTPS**.
+    5. Click **OK**.
+  </Tab>
+  <Tab title="Chrome / Edge">
+    Chrome and Edge use the system proxy settings.
+
+    **Windows:** Open **Settings** → **Network & Internet** → **Proxy** → **Manual proxy setup** → enter `127.0.0.1` and port `8085`, then save.
+
+    For easier per-tab switching, install the [SwitchyOmega](https://chrome.google.com/webstore/detail/proxy-switchyomega/) extension and point it at `127.0.0.1:8085`.
+  </Tab>
+</Tabs>
+
+</Step>
+
+<Step title="Install the CA certificate">
+
+In `apps_script` mode, the proxy decrypts and re-encrypts HTTPS traffic locally using a MITM certificate authority. The CA certificate is generated automatically on first run and saved to `ca/ca.crt`.
+
+On startup, the proxy attempts to install the certificate automatically. If it succeeds, you will see a confirmation in the log. If it fails (for example, because it needs administrator rights), run:
+
+```bash
+python3 main.py --install-cert
+```
+
+For manual installation instructions broken down by operating system, see the [CA certificate setup guide](/setup/certificate).
+
+<Warning>
+You must install the CA certificate or your browser will show a security warning on every HTTPS site. Do not share the `ca/` folder with anyone — it contains your private certificate key.
+</Warning>
+
+</Step>
+
+</Steps>
+
+You are now browsing through MasterHttpRelayVPN. To verify, check that websites load and that your browser does not show any certificate errors.
+
+<CardGroup cols={2}>
+  <Card title="Relay modes" icon="arrows-split-up-and-left" href="/modes/overview">
+    Learn about the other three relay modes and when to use them
+  </Card>
+  <Card title="Configuration reference" icon="gear" href="/reference/configuration">
+    Explore every config.json setting including load balancing with multiple script IDs
+  </Card>
+  <Card title="Troubleshooting" icon="wrench" href="/guides/troubleshooting">
+    Fix common issues like certificate errors, connection timeouts, and 502 responses
+  </Card>
+  <Card title="CLI reference" icon="terminal" href="/reference/cli">
+    Override ports, log levels, and config file path from the command line
+  </Card>
+</CardGroup>

@@ -1,0 +1,135 @@
+---
+title: 'Install the MITM CA certificate'
+description: 'Trust the locally generated CA certificate so your browser accepts HTTPS sites without warnings when running MasterHttpRelayVPN in apps_script mode.'
+---
+
+In `apps_script` mode the proxy intercepts HTTPS traffic locally — it decrypts the connection from your browser, re-encrypts it before sending it to the relay, and decrypts the relay response before forwarding it back. To do this without triggering browser security warnings, the proxy generates its own Certificate Authority (CA) and signs per-site certificates with it on demand. You need to install that CA into your OS or browser trust store exactly once.
+
+The CA certificate file is created at `ca/ca.crt` inside the project folder the first time the proxy starts.
+
+<Warning>
+  The `ca/` folder contains both the certificate (`ca.crt`) and the private key (`ca.key`). Never share this folder with anyone or copy it to another machine. If you suspect the key has been exposed, delete the `ca/` folder and restart the proxy to generate a fresh CA.
+</Warning>
+
+## Automatic installation on startup
+
+When the proxy starts in `apps_script` mode it calls `is_ca_trusted` to check whether the CA is already in your trust store. If it is not, it immediately calls `install_ca` and attempts to install it for you:
+
+```
+MITM CA is not trusted — attempting automatic installation…
+CA certificate installed. You may need to restart your browser.
+```
+
+If the auto-install fails — for example because it needs administrator or `sudo` rights — the proxy logs an error and prints instructions. You can then run the manual command below or follow the platform steps in the next section.
+
+Use `--no-cert-check` to skip the automatic check entirely on startup.
+
+## Manual installation
+
+To install (or reinstall) the certificate at any time without starting the full proxy, run:
+
+```bash
+python3 main.py --install-cert
+```
+
+The command installs the certificate into the system trust store and also into any Firefox profiles it finds, then exits.
+
+## Platform-specific steps
+
+If you prefer to install the certificate by hand, or if the automatic installer was unable to complete, follow the steps for your platform.
+
+<Tabs>
+  <Tab title="Windows">
+    <Steps>
+      <Step title="Open the certificate file">
+        Double-click `ca/ca.crt` in the project folder.
+      </Step>
+
+      <Step title="Start the import wizard">
+        Click **Install Certificate**. Choose **Current User** (no administrator rights needed) or **Local Machine** to install for all users on the machine.
+      </Step>
+
+      <Step title="Choose the certificate store">
+        Select **Place all certificates in the following store**, click **Browse**, and choose **Trusted Root Certification Authorities**.
+      </Step>
+
+      <Step title="Complete the wizard">
+        Click **Next** → **Finish**. Accept the security prompt that asks whether you trust the CA.
+      </Step>
+
+      <Step title="Restart your browser">
+        Close all browser windows (including background processes in Task Manager or the system tray) and reopen the browser.
+      </Step>
+    </Steps>
+
+    <Note>
+      Chrome and Edge cache certificates. You must **completely close** the browser — verify no `chrome.exe` or `msedge.exe` process remains in Task Manager — before reopening it for the new certificate to take effect.
+    </Note>
+  </Tab>
+
+  <Tab title="macOS">
+    <Steps>
+      <Step title="Open the certificate in Keychain Access">
+        Double-click `ca/ca.crt`. It opens in Keychain Access and is added to the **login** keychain.
+      </Step>
+
+      <Step title="Set trust to Always Trust">
+        Find the certificate in Keychain Access (search for "MasterHttpRelayVPN"), double-click it, expand the **Trust** section, and set **When using this certificate** to **Always Trust**.
+      </Step>
+
+      <Step title="Confirm and restart">
+        Close the certificate window and enter your macOS password when prompted. Restart your browser.
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="Linux (Ubuntu/Debian)">
+    <Steps>
+      <Step title="Copy the certificate to the system store">
+        ```bash
+        sudo cp ca/ca.crt /usr/local/share/ca-certificates/masterhttp-relay.crt
+        ```
+      </Step>
+
+      <Step title="Update the system certificate bundle">
+        ```bash
+        sudo update-ca-certificates
+        ```
+      </Step>
+
+      <Step title="Restart your browser">
+        Close and reopen the browser. If you use Chrome or Chromium, make sure no browser processes remain in the background before reopening.
+      </Step>
+    </Steps>
+
+    <Note>
+      On RHEL / Fedora / CentOS, copy the file to `/etc/pki/ca-trust/source/anchors/masterhttp-relay.crt` and run `sudo update-ca-trust extract` instead.
+    </Note>
+  </Tab>
+
+  <Tab title="Firefox (all platforms)">
+    Firefox maintains its own certificate store, separate from the OS. Even after completing the OS-level steps above you must also import the certificate into Firefox directly.
+
+    <Steps>
+      <Step title="Open Firefox certificate settings">
+        Go to **Settings** → **Privacy & Security**, scroll to the **Certificates** section, and click **View Certificates…**.
+      </Step>
+
+      <Step title="Import the CA">
+        Switch to the **Authorities** tab and click **Import…**. Navigate to the project folder and select `ca/ca.crt`.
+      </Step>
+
+      <Step title="Grant trust">
+        Check **Trust this CA to identify websites** and click **OK**.
+      </Step>
+
+      <Step title="Restart Firefox">
+        Close and reopen Firefox.
+      </Step>
+    </Steps>
+
+    <Tip>
+      The `python3 main.py --install-cert` command attempts to install into Firefox automatically by writing to the NSS database in each Firefox profile it finds. Check the log output to confirm it succeeded for your profile.
+    </Tip>
+  </Tab>
+</Tabs>

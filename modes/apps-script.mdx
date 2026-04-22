@@ -1,0 +1,140 @@
+---
+title: 'Apps Script mode: serverless Google relay'
+description: 'Route all traffic through a free Google Apps Script relay fronted by www.google.com, with MITM decryption, HTTP/2 multiplexing, and request batching.'
+---
+
+Apps Script mode is the default and recommended way to use MasterHttpRelayVPN. The proxy posts every request as JSON to `script.google.com`, fronted through `www.google.com`, so the network sees only normal Google traffic. Your deployed Apps Script function fetches the real target URL and returns the response. No paid account or server is needed — just a free Google account.
+
+## How it works
+
+<Steps>
+  <Step title="Browser sends a request">
+    Your browser connects to the local proxy on `127.0.0.1:8085`. For HTTPS destinations the proxy intercepts the `CONNECT` tunnel.
+  </Step>
+  <Step title="MITM decryption">
+    The proxy terminates TLS locally using a generated CA certificate, decrypting the HTTPS traffic so it can inspect and relay the HTTP request. It re-encrypts outbound traffic toward Google's infrastructure.
+  </Step>
+  <Step title="JSON relay to Apps Script">
+    The decrypted request is serialized to JSON and sent as an HTTP POST to `script.google.com` — but the TCP connection is made to `google_ip` with `SNI=front_domain` (default: `www.google.com`). The network sees only a TLS handshake with Google.
+  </Step>
+  <Step title="Apps Script fetches the target">
+    The Apps Script function (`Code.gs`) receives the JSON, calls `UrlFetchApp` to fetch the real destination URL, and returns the response encoded in JSON.
+  </Step>
+  <Step title="Response delivered to browser">
+    The proxy decodes the JSON response and writes the raw HTTP response back to the browser over the local TLS session.
+  </Step>
+</Steps>
+
+## SNI rewriting for Google-owned domains
+
+YouTube, `googlevideo`, `ggpht`, `doubleclick`, and a number of other Google-owned hostnames are DPI-blocked in some regions even though Google serves them from the same edge IPs as `www.google.com`. In `apps_script` mode the proxy automatically detects these hostnames and reroutes them through `google_ip` with `SNI=front_domain`, hiding the blocked hostname from the network filter without going through the Apps Script relay.
+
+Domains handled automatically include:
+
+- `youtube.com`, `youtu.be`, `youtube-nocookie.com`
+- `ytimg.com`, `ggpht.com`
+- `gvt1.com`, `gvt2.com`
+- `doubleclick.net`, `googlesyndication.com`, `googleadservices.com`
+- `google-analytics.com`, `googletagmanager.com`, `googletagservices.com`
+- `fonts.googleapis.com`
+
+You can add extra domains using the `hosts` map in `config.json`.
+
+## Connection pool
+
+On first use the proxy pre-warms a pool of TLS connections to Google's frontend (up to 30 connections in parallel). Connections are reused across requests and evicted after 45 seconds. A background maintenance task refills the pool every 3 seconds to keep at least 15 idle connections ready.
+
+## HTTP/2 multiplexing
+
+If the optional `h2` package is installed, the proxy opens a single HTTP/2 connection to Google's frontend and multiplexes all relay requests over it. This eliminates per-request TLS handshake overhead and allows many concurrent requests to share one connection.
+
+```bash
+pip install h2
+```
+
+On startup the proxy probes the `/dev` Apps Script endpoint. If `/dev` responds without a redirect it saves approximately 400 ms per request by skipping the extra round trip that `/exec` requires.
+
+## Request batching
+
+Concurrent requests are grouped and dispatched together using Apps Script's `fetchAll()` API, which executes them in parallel server-side:
+
+- **5 ms micro-window** — waits to see if more requests arrive immediately (single link click).
+- **50 ms macro-window** — accumulates burst traffic (page sub-resources, range chunks) into a larger batch.
+
+Batches can contain up to 50 requests. If the `Code.gs` deployment does not support `fetchAll`, batching is automatically disabled and requests fall back to single relay calls.
+
+## Parallel range downloads
+
+For large file downloads (`.zip`, `.mp4`, `.iso`, `.wasm`, etc.) the proxy probes with a `Range: bytes=0-262143` header. If the origin supports range requests it then fetches the remaining chunks concurrently (up to 16 in parallel, 256 KB each), reassembles them in order, and returns a single `200 OK` response to the browser.
+
+## Response caching
+
+Static assets (`.css`, `.js`, `.woff2`, images, etc.) are cached in a 50 MB LRU in-memory cache. Cache TTL is read from `Cache-Control: max-age` response headers, or set to 1 hour for known static file types. Dynamic content (HTML, JSON, responses with cookies) is never cached.
+
+## Configuration
+
+```json
+{
+  "mode": "apps_script",
+  "google_ip": "216.239.38.120",
+  "front_domain": "www.google.com",
+  "script_id": "YOUR_APPS_SCRIPT_DEPLOYMENT_ID",
+  "auth_key": "your-secret-password-here",
+  "listen_host": "127.0.0.1",
+  "listen_port": 8085,
+  "socks5_enabled": true,
+  "socks5_port": 1080,
+  "log_level": "INFO",
+  "verify_ssl": true
+}
+```
+
+For higher throughput, deploy `Code.gs` to multiple Apps Script projects and list all their deployment IDs:
+
+```json
+{
+  "mode": "apps_script",
+  "script_ids": [
+    "DEPLOYMENT_ID_1",
+    "DEPLOYMENT_ID_2",
+    "DEPLOYMENT_ID_3"
+  ],
+  "auth_key": "your-secret-password-here"
+}
+```
+
+The proxy maps each target hostname to a stable script ID using a hash so sessions are not disrupted by round-robin switching.
+
+## Required dependencies
+
+| Package | Purpose | Required |
+|---|---|---|
+| `cryptography` | MITM CA certificate generation and TLS interception | Yes |
+| `h2` | HTTP/2 multiplexing over a single connection | No (optional) |
+
+Install the required packages:
+
+```bash
+pip install -r requirements.txt
+```
+
+Or install them individually:
+
+```bash
+pip install cryptography   # required
+pip install h2             # optional, enables HTTP/2
+```
+
+## CA certificate
+
+Because the proxy decrypts HTTPS locally, your browser must trust the proxy's CA certificate. The certificate is generated at `ca/ca.crt` on the first run.
+
+On startup the proxy checks whether the CA is trusted and attempts to install it automatically. You can also install or reinstall it manually:
+
+```bash
+python3 main.py --install-cert
+```
+
+<Warning>
+  Do not share the `ca/` folder. It contains your private certificate key. If you want to start fresh, delete the folder and restart the proxy — a new CA will be generated.
+</Warning>

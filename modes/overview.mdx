@@ -1,0 +1,55 @@
+---
+title: 'Relay mode comparison and selection guide'
+description: 'Compare all four relay modes — apps_script, google_fronting, domain_fronting, and custom_domain — and choose the right one for your setup.'
+---
+
+MasterHttpRelayVPN supports four relay modes. Each mode controls how the local proxy disguises your traffic and which infrastructure relays your requests to the open internet. Most users should start with `apps_script` — it requires nothing more than a free Google account and works out of the box.
+
+## Mode comparison
+
+| Mode | What you need | Best for |
+|---|---|---|
+| `apps_script` | Free Google account | Easiest setup — no server, no paid account |
+| `google_fronting` | Google Cloud Run service | Own infrastructure hidden behind Google CDN |
+| `domain_fronting` | Cloudflare Worker | Cloudflare-based relay you control |
+| `custom_domain` | Custom domain on Cloudflare | Direct connection through your own Cloudflare domain |
+
+## Available modes
+
+<CardGroup cols={2}>
+  <Card title="Apps Script" icon="google" href="/modes/apps-script">
+    The default and recommended mode. Posts requests to a free Google Apps Script relay fronted through `www.google.com`. Includes MITM decryption, HTTP/2 multiplexing, request batching, and response caching.
+  </Card>
+  <Card title="Google Fronting" icon="cloud" href="/modes/google-fronting">
+    Connects to a Google IP with SNI set to `google.com` while routing traffic to your own Cloud Run service. Provides a raw TCP WebSocket tunnel — no MITM.
+  </Card>
+  <Card title="Domain Fronting" icon="shield" href="/modes/domain-fronting">
+    SNI points to an allowed domain while the Host header routes to your Cloudflare Worker. Provides a WebSocket tunnel for HTTPS and HTTP forwarding for plain HTTP.
+  </Card>
+  <Card title="Custom Domain" icon="globe" href="/modes/custom-domain">
+    SNI and Host both point to your own Cloudflare-proxied domain. No fronting — a direct connection to your infrastructure.
+  </Card>
+</CardGroup>
+
+## Decision guide
+
+**Use `apps_script` when:**
+- You want the simplest possible setup with no server costs.
+- You do not have a Google Cloud or Cloudflare account.
+- You need HTTPS MITM decryption so all traffic flows through the relay.
+
+**Use `google_fronting` when:**
+- You already run a Google Cloud Run service and want your own relay infrastructure.
+- You need a raw TCP tunnel without MITM interception.
+
+**Use `domain_fronting` when:**
+- You control a Cloudflare Worker and want a Cloudflare-based relay.
+- You need SNI to show an unblocked domain while routing to your Worker.
+
+**Use `custom_domain` when:**
+- You own a domain proxied through Cloudflare and want to connect directly to it.
+- You accept that the destination hostname is visible in TLS SNI.
+
+<Note>
+  Most users should use `apps_script`. It is free, requires no server, and is the only mode with full HTTPS MITM decryption, HTTP/2 multiplexing, and request batching built in.
+</Note>

@@ -1,0 +1,66 @@
+---
+title: "What is MasterHttpRelayVPN?"
+description: "MasterHttpRelayVPN is a free Python proxy that bypasses internet censorship by routing your traffic through Google's infrastructure using domain fronting."
+---
+
+MasterHttpRelayVPN is a free, open-source tool that lets you access the internet freely by disguising your traffic as normal Google traffic. When you browse through MasterHttpRelayVPN, firewalls and deep packet inspection (DPI) filters see only allowed domains like `www.google.com` — the actual destinations you visit stay hidden inside the encrypted relay request. You do not need a VPS or any paid server; a free Google account is enough to get started.
+
+## How it works
+
+Your browser connects to a local proxy running on your computer. The proxy wraps each request in a domain-fronted TLS connection so the network sees only an allowed domain in the SNI field. A relay you deploy on Google's infrastructure then fetches the real page and returns the response through the same encrypted channel.
+
+```
+┌─────────┐     ┌──────────────┐     ┌─────────────┐     ┌──────────┐
+│ Browser  │────►│ Local Proxy  │────►│ CDN / Google │────►│  Relay   │──► Internet
+│          │◄────│ (this tool)  │◄────│  (fronted)   │◄────│ Endpoint │◄──
+└─────────┘     └──────────────┘     └─────────────┘     └──────────┘
+                  HTTP/CONNECT         TLS (SNI: ok)        Fetch target
+                  MITM (optional)      Host: relay          Return response
+```
+
+The firewall sees normal-looking Google traffic. The actual destination stays hidden inside the relay request.
+
+## Key use cases
+
+- **Browsing behind firewalls** — access sites blocked by corporate or school network filters
+- **Bypassing DPI filters** — evade deep packet inspection that blocks VPNs and Tor
+- **National censorship** — reach blocked websites in regions with heavy internet restrictions
+
+## Relay modes
+
+MasterHttpRelayVPN supports four relay modes. Most users should start with `apps_script` — it is free and requires no server.
+
+| Mode | What you need | Description |
+|------|--------------|-------------|
+| `apps_script` | Free Google account | **Easiest.** Uses Google Apps Script as relay. No server needed. |
+| `google_fronting` | Google Cloud Run service | Uses your own Cloud Run service behind Google's CDN. |
+| `domain_fronting` | Cloudflare Worker | Uses a Cloudflare Worker as relay. |
+| `custom_domain` | Custom domain on Cloudflare | Connects directly to your domain on Cloudflare. |
+
+## Prerequisites
+
+- **Python 3.10 or later** — required to run the proxy
+- **A free Google account** — required for `apps_script` mode (the recommended default)
+- **`cryptography` package** — required for `apps_script` mode; install via `pip install -r requirements.txt`
+- **`h2` package** — optional; enables HTTP/2 multiplexing for higher throughput (`pip install h2`)
+
+## Explore the docs
+
+<CardGroup cols={2}>
+  <Card title="Quick start" icon="rocket" href="/quickstart">
+    Set up the proxy end-to-end with the free Apps Script relay in minutes
+  </Card>
+  <Card title="Relay modes" icon="arrows-split-up-and-left" href="/modes/overview">
+    Compare all four relay modes and choose the right one for your setup
+  </Card>
+  <Card title="Configuration reference" icon="gear" href="/reference/configuration">
+    Full reference for every `config.json` key and environment variable
+  </Card>
+  <Card title="CLI reference" icon="terminal" href="/reference/cli">
+    Every command-line flag for controlling the proxy at runtime
+  </Card>
+</CardGroup>
+
+<Note>
+MasterHttpRelayVPN is provided for educational, testing, and research purposes only. You are solely responsible for complying with all applicable local, national, and international laws, as well as Google's Terms of Service, before using this tool.
+</Note>

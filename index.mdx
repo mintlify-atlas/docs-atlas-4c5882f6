@@ -1,97 +1,74 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "MasterHttpRelayVPN: Free censorship bypass via Google"
+description: "Access the internet freely by hiding your traffic behind trusted Google infrastructure. No VPS needed — just a free Google account and Python."
 ---
 
-## Setting up
+MasterHttpRelayVPN is a free, open-source proxy tool that lets you bypass internet censorship by disguising your traffic to look like normal Google traffic. Your browser connects to a local proxy on your computer, which routes requests through Google's infrastructure so that firewalls and DPI filters only ever see allowed domains like `www.google.com` — while the actual destinations remain hidden inside the relay.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get up and running in minutes with the free Google Apps Script relay
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Relay Modes" icon="arrows-split-up-and-left" href="/modes/overview">
+    Choose between Apps Script, Google Fronting, Domain Fronting, and Custom Domain modes
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Configuration Reference" icon="gear" href="/reference/configuration">
+    Full reference for all config.json settings and environment variables
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="CLI Reference" icon="terminal" href="/reference/cli">
+    Every command-line flag for controlling the proxy at runtime
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## How it works
 
-Everything you need to create world-class documentation.
+MasterHttpRelayVPN sits between your browser and the internet. When you send a request, the proxy wraps it in a domain-fronted connection so the network sees only an allowed domain (like `www.google.com`) in the TLS SNI. Behind the scenes, a Google Apps Script deployment fetches the real page and returns it through the same encrypted channel.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+```
+Browser → Local Proxy → Google/CDN front → Your relay → Target website
+              |
+              +→ Network sees: google.com (allowed)
+              +→ Relay sees: the actual URL (hidden)
+```
 
-## Need inspiration?
+<Steps>
+  <Step title="Download and install">
+    Clone the repository and install Python dependencies with `pip install -r requirements.txt`.
+  </Step>
+  <Step title="Deploy the Google relay">
+    Paste `Code.gs` into a new Google Apps Script project, set your secret password, and deploy it as a web app. Copy the Deployment ID.
+  </Step>
+  <Step title="Configure">
+    Copy `config.example.json` to `config.json`, paste your Deployment ID and password, then run `python3 main.py`.
+  </Step>
+  <Step title="Set your browser proxy">
+    Point your browser to `127.0.0.1:8085` (HTTP) or `127.0.0.1:1080` (SOCKS5) and browse freely.
+  </Step>
+</Steps>
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+## Key features
+
+<CardGroup cols={2}>
+  <Card title="No server required" icon="cloud-slash">
+    The free Google Apps Script tier is enough — no VPS, no monthly cost
+  </Card>
+  <Card title="HTTP + SOCKS5 proxy" icon="network-wired">
+    Works with any browser or app that supports HTTP or SOCKS5 proxy settings
+  </Card>
+  <Card title="HTTP/2 multiplexing" icon="bolt">
+    All relay requests share a single TLS connection for maximum throughput
+  </Card>
+  <Card title="Load balancing" icon="scale-balanced">
+    Spread traffic across multiple Apps Script deployments for higher speed
+  </Card>
+  <Card title="Auto certificate install" icon="certificate">
+    MITM CA certificate generated and installed automatically on first run
+  </Card>
+  <Card title="YouTube & Google SNI rewrite" icon="youtube">
+    Blocked Google services (YouTube, Meet, etc.) are transparently rerouted
+  </Card>
+</CardGroup>
+
+<Note>
+MasterHttpRelayVPN is provided for educational, testing, and research purposes. You are responsible for complying with all applicable laws and Google's Terms of Service when using this tool.
+</Note>

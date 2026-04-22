@@ -1,0 +1,59 @@
+---
+title: 'Custom Domain mode: direct Cloudflare connection'
+description: 'Connect directly to your own Cloudflare-proxied domain with SNI and Host both set to your domain — no fronting, no SNI obfuscation.'
+---
+
+Custom Domain mode connects directly to your own domain hosted behind Cloudflare. Both the TLS SNI extension and the HTTP `Host` header are set to the value of `custom_domain`. There is no fronting — the destination hostname is visible in the TLS handshake. Use this mode when you control a Cloudflare-proxied domain and the hostname itself is not blocked in your region.
+
+This mode does not decrypt HTTPS traffic. It provides a raw TCP WebSocket tunnel for `CONNECT` requests and HTTP forwarding for plain HTTP.
+
+## How it works
+
+<Steps>
+  <Step title="Browser sends CONNECT or HTTP request">
+    Your browser connects to the local proxy. HTTPS destinations send a `CONNECT` request; plain HTTP arrives as a standard request.
+  </Step>
+  <Step title="Proxy opens a direct TLS connection">
+    The proxy opens a TLS connection with `SNI=custom_domain` and `Host=custom_domain`. Cloudflare terminates TLS and routes the request to your origin server.
+  </Step>
+  <Step title="WebSocket tunnel for HTTPS">
+    For `CONNECT` requests the proxy performs a WebSocket upgrade at `/tunnel?host=...&port=...`. Raw TCP bytes flow bidirectionally between the browser and your relay through the WebSocket.
+  </Step>
+  <Step title="HTTP forwarding for plain HTTP">
+    For plain HTTP requests the proxy wraps the raw request in a `POST` to `/forward` and returns the response body to the browser.
+  </Step>
+</Steps>
+
+## What you need
+
+- A domain you control that is proxied through Cloudflare (orange-cloud enabled).
+- A relay service (such as a Cloudflare Worker or an origin server) behind that domain that handles WebSocket connections at `/tunnel` and HTTP forwarding at `/forward`.
+
+## Configuration
+
+```json
+{
+  "mode": "custom_domain",
+  "custom_domain": "relay.yourdomain.com",
+  "auth_key": "your-secret-password-here",
+  "listen_host": "127.0.0.1",
+  "listen_port": 8085,
+  "socks5_enabled": true,
+  "socks5_port": 1080,
+  "log_level": "INFO",
+  "verify_ssl": true
+}
+```
+
+| Field | Description |
+|---|---|
+| `custom_domain` | Your Cloudflare-proxied domain. Used for both TLS SNI and the HTTP Host header. |
+| `auth_key` | Shared secret validated by your relay service. |
+
+<Warning>
+  This mode does not hide the destination hostname in TLS SNI. If `relay.yourdomain.com` is blocked by a DPI firewall, connections will fail. Use `domain_fronting` or `apps_script` mode if you need SNI obfuscation.
+</Warning>
+
+<Note>
+  No CA certificate is needed. The proxy does not intercept HTTPS — it tunnels raw TLS bytes from the browser to your domain through Cloudflare.
+</Note>

@@ -1,0 +1,201 @@
+---
+title: "config.json reference: all settings"
+description: "Complete reference for every key in MasterHttpRelayVPN's config.json, including types, defaults, accepted values, and environment variable overrides."
+---
+
+MasterHttpRelayVPN reads its configuration from a JSON file — `config.json` by default. You create this file by copying `config.example.json` and filling in your values. The sections below document every supported key. Required keys must be present or the proxy will refuse to start. Optional keys fall back to sensible defaults when omitted.
+
+## Core settings
+
+<ParamField body="mode" type="string" required>
+  Which relay backend to use. Must be one of:
+
+  | Value | What you need | Description |
+  |-------|---------------|-------------|
+  | `apps_script` | Free Google account | Routes traffic through a Google Apps Script deployment. No server required. This is the recommended mode for most users. |
+  | `google_fronting` | Google Cloud Run service | Routes through your own Cloud Run service behind Google's CDN edge. |
+  | `domain_fronting` | Cloudflare Worker | Routes through a Cloudflare Worker. Requires `front_domain` and `worker_host`. |
+  | `custom_domain` | Custom domain on Cloudflare | Connects directly to your own domain on Cloudflare's network. Requires `custom_domain`. |
+</ParamField>
+
+<ParamField body="auth_key" type="string" required>
+  Shared secret between the local proxy and your relay endpoint. This value must match the `AUTH_KEY` constant set inside `Code.gs` (or your equivalent relay). Anyone who knows this key can use your relay, so choose a strong random string and never share it.
+</ParamField>
+
+## Apps Script settings
+
+<ParamField body="script_id" type="string">
+  The Deployment ID of your Google Apps Script web app. Required when `mode` is `apps_script` and you are not using `script_ids`. Looks like a long random alphanumeric string from the Apps Script deployment dialog.
+</ParamField>
+
+<ParamField body="script_ids" type="array">
+  An array of Deployment IDs for load balancing across multiple Apps Script deployments. When this key is present it takes precedence over `script_id`. See [Load balancing](/reference/load-balancing) for details.
+
+  ```json
+  {
+    "script_ids": [
+      "DEPLOYMENT_ID_1",
+      "DEPLOYMENT_ID_2",
+      "DEPLOYMENT_ID_3"
+    ]
+  }
+  ```
+</ParamField>
+
+## Google infrastructure settings
+
+<ParamField body="google_ip" type="string" default="216.239.38.120">
+  The Google anycast IP address that the proxy connects to. All TLS connections in `apps_script` and `google_fronting` modes go to this IP. The default is a stable Google frontend IP. You can try a different Google IP if you experience connection timeouts.
+</ParamField>
+
+<ParamField body="front_domain" type="string" default="www.google.com">
+  The domain name used as the TLS SNI (Server Name Indication) in outgoing connections. The network firewall or DPI system sees this domain in the TLS handshake, which is why it must be an allowed, innocuous domain like `www.google.com`. The actual HTTP `Host` header inside the encrypted tunnel routes to the relay.
+</ParamField>
+
+## Listener settings
+
+<ParamField body="listen_host" type="string" default="127.0.0.1">
+  The IP address the HTTP proxy binds to. The default `127.0.0.1` means only your own machine can connect. Set to `0.0.0.0` to accept connections from other devices on your local network.
+</ParamField>
+
+<ParamField body="listen_port" type="integer" default="8085">
+  The TCP port the HTTP proxy listens on. Configure your browser or system proxy to point at this port.
+</ParamField>
+
+## SOCKS5 settings
+
+<ParamField body="socks5_enabled" type="boolean" default="true">
+  Whether to start the SOCKS5 listener alongside the HTTP proxy. Set to `false` to disable SOCKS5 entirely, or use the `--disable-socks5` CLI flag.
+</ParamField>
+
+<ParamField body="socks5_host" type="string">
+  The IP address the SOCKS5 listener binds to. Defaults to the same value as `listen_host` when omitted.
+</ParamField>
+
+<ParamField body="socks5_port" type="integer" default="1080">
+  The TCP port the SOCKS5 listener uses.
+</ParamField>
+
+## Logging
+
+<ParamField body="log_level" type="string" default="INFO">
+  Controls how much output the proxy emits. Accepted values:
+
+  | Value | When to use |
+  |-------|-------------|
+  | `DEBUG` | Troubleshooting — logs every request, pool event, and relay detail |
+  | `INFO` | Normal operation — shows connections and important events |
+  | `WARNING` | Quieter — shows only warnings and errors |
+  | `ERROR` | Minimal output — shows only errors |
+</ParamField>
+
+## TLS settings
+
+<ParamField body="verify_ssl" type="boolean" default="true">
+  Whether the proxy verifies TLS certificates when connecting to the relay endpoint. Keep this `true` in all normal use. Setting it to `false` disables both hostname verification and certificate chain validation, which makes connections vulnerable to interception.
+</ParamField>
+
+## Non-apps_script relay settings
+
+<ParamField body="worker_host" type="string">
+  The `Host` header sent inside the encrypted TLS tunnel. Required for `google_fronting` and `domain_fronting` modes. In `google_fronting` mode this is your Cloud Run service hostname. In `domain_fronting` mode this is your Cloudflare Worker hostname.
+</ParamField>
+
+<ParamField body="custom_domain" type="string">
+  Your custom domain on Cloudflare. Required when `mode` is `custom_domain`. Both the TLS SNI and the HTTP `Host` header are set to this value.
+</ParamField>
+
+## Google traffic routing
+
+<ParamField body="direct_google_exclude" type="array">
+  A list of Google subdomains that must **not** use the raw direct-tunnel shortcut. These hosts always go through the MITM relay path for better compatibility. Supports exact hostnames and suffix patterns prefixed with `.` (for example, `".googleapis.com"` matches any subdomain of `googleapis.com`).
+
+  The proxy has a hardcoded default exclusion list that includes `gemini.google.com`, `mail.google.com`, `drive.google.com`, and similar Google web applications. Entries you add here are merged with those defaults.
+</ParamField>
+
+<ParamField body="direct_google_allow" type="array">
+  A conservative allowlist of Google hostnames that are permitted to use the raw direct-tunnel shortcut. Only hosts on this list (and not in `direct_google_exclude`) will bypass the relay for Google traffic.
+
+  The proxy defaults to allowing `www.google.com` and `safebrowsing.google.com`. Add entries here only when you have confirmed that a particular host works correctly through the direct path.
+</ParamField>
+
+## SNI rewrite overrides
+
+<ParamField body="hosts" type="object">
+  An object that maps domain names (or suffixes) to IP addresses, used to override where the proxy connects for specific domains. This takes precedence over all built-in routing rules.
+
+  ```json
+  {
+    "hosts": {
+      "example.com": "93.184.216.34"
+    }
+  }
+  ```
+
+  Suffix matching is supported: a key of `"example.com"` also matches `www.example.com`, `api.example.com`, and so on.
+
+  <Note>
+    YouTube, Google Video, `ytimg.com`, `ggpht.com`, `doubleclick.net`,
+    `fonts.googleapis.com`, and similar Google-owned domains are **already
+    handled automatically** — the proxy routes them via `google_ip` with
+    SNI rewritten to `front_domain`. You only need `hosts` entries for
+    custom domains.
+  </Note>
+</ParamField>
+
+## Full config.example.json
+
+The repository ships with a ready-to-copy example. Below is its full contents:
+
+```json
+{
+  "_comment": "Copy this file to config.json and fill in your values",
+  "mode": "apps_script",
+  "google_ip": "216.239.38.120",
+  "front_domain": "www.google.com",
+  "script_id": "YOUR_APPS_SCRIPT_DEPLOYMENT_ID",
+  "auth_key": "CHANGE_ME_TO_A_STRONG_SECRET",
+  "listen_host": "127.0.0.1",
+  "listen_port": 8085,
+  "socks5_enabled": true,
+  "socks5_host": "127.0.0.1",
+  "socks5_port": 1080,
+  "log_level": "INFO",
+  "verify_ssl": true,
+  "direct_google_exclude": [
+    "gemini.google.com",
+    "aistudio.google.com",
+    "notebooklm.google.com",
+    "labs.google.com",
+    "meet.google.com",
+    "accounts.google.com",
+    "ogs.google.com",
+    "mail.google.com",
+    "calendar.google.com",
+    "drive.google.com",
+    "docs.google.com",
+    "chat.google.com"
+  ],
+  "direct_google_allow": [
+    "www.google.com",
+    "safebrowsing.google.com"
+  ],
+  "hosts": {}
+}
+```
+
+## Environment variable overrides
+
+Certain `config.json` keys can be overridden at runtime using environment variables. This is useful for secrets management — you can keep `config.json` in version control without embedding credentials.
+
+| Environment variable | Config key overridden | Notes |
+|----------------------|-----------------------|-------|
+| `DFT_CONFIG` | _(path to config file)_ | Changes which file is loaded |
+| `DFT_AUTH_KEY` | `auth_key` | Useful for keeping the secret out of the config file |
+| `DFT_SCRIPT_ID` | `script_id` | Overrides the single-script ID |
+| `DFT_PORT` | `listen_port` | Also overrideable with `-p` flag |
+| `DFT_HOST` | `listen_host` | Also overrideable with `--host` flag |
+| `DFT_SOCKS5_PORT` | `socks5_port` | Also overrideable with `--socks5-port` flag |
+| `DFT_LOG_LEVEL` | `log_level` | Also overrideable with `--log-level` flag |
+
+CLI flags take the highest priority, followed by environment variables, followed by values in `config.json`.

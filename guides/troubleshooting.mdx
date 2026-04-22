@@ -1,0 +1,228 @@
+---
+title: "Troubleshooting MasterHttpRelayVPN issues"
+description: "Solutions to the most common problems you may encounter when setting up or running MasterHttpRelayVPN, from config errors to certificate issues."
+---
+
+When something goes wrong with MasterHttpRelayVPN, most problems fall into a small number of categories: missing configuration, an untrusted CA certificate, a mismatched auth key, or a stale Apps Script deployment. Work through the accordion items below to find the fix that matches your symptom.
+
+<AccordionGroup>
+
+  <Accordion title='"Config not found" error on startup'>
+    The proxy cannot find `config.json` in the project directory. This happens when you have not yet created the file from the example.
+
+    **Fix:** Copy the example config and fill in your values:
+
+    ```bash
+    cp config.example.json config.json
+    ```
+
+    On Windows you can copy and rename the file manually in Explorer. Open the resulting `config.json` in any text editor and replace the placeholder values — especially `script_id` and `auth_key` — before running the proxy again.
+
+    If you store your config in a non-default location, pass it explicitly:
+
+    ```bash
+    python3 main.py -c /path/to/my-config.json
+    ```
+  </Accordion>
+
+  <Accordion title='Browser shows certificate errors on every HTTPS site'>
+    In `apps_script` mode the proxy performs local HTTPS interception (MITM). It generates a local CA certificate at `ca/ca.crt` on first run and signs per-host certificates with it. Browsers reject those certificates until you install and trust the CA.
+
+    **Fix:** Install `ca/ca.crt` as a trusted root CA. Follow the full platform-specific steps in the [certificate installation guide](/setup/certificate).
+
+    After installing the certificate you must **fully close and reopen your browser** for it to take effect. On Chrome and Edge this means making sure no browser process is still running in the background — check Task Manager or the system tray before reopening.
+
+    <Note>
+      The proxy attempts to install the CA automatically on startup. If it succeeds you will see a confirmation in the log. If it fails (for example because elevated permissions are needed), run the installer manually:
+
+      ```bash
+      python3 main.py --install-cert
+      ```
+    </Note>
+  </Accordion>
+
+  <Accordion title='Telegram works but browser cannot load any websites'>
+    Telegram uses its own TLS stack that does not check the system certificate store, so it works even without the CA installed. Browsers do check the store, which is why this symptom almost always means the CA certificate has not been installed yet.
+
+    **Fix:**
+
+    <Steps>
+      <Step title="Install the CA certificate">
+        Follow the [certificate installation guide](/setup/certificate) for your operating system.
+      </Step>
+      <Step title="Fully close your browser">
+        Do not just close the window. For Chrome and Edge, open Task Manager (Windows) or Activity Monitor (macOS) and end all browser processes before reopening.
+      </Step>
+      <Step title="Reopen the browser and retry">
+        Navigate to any HTTPS site. You should no longer see certificate warnings.
+      </Step>
+    </Steps>
+  </Accordion>
+
+  <Accordion title='Installed the certificate but browser still shows errors'>
+    Chrome and Edge cache their certificate trust state in memory. Even after a successful install, an already-running browser instance will continue to reject the certificate.
+
+    **Fix:**
+
+    - **Chrome / Edge:** Open Task Manager (Windows) or Activity Monitor (macOS), find every Chrome or Edge process, and end them all. Then reopen the browser from scratch. A simple window close is not enough — background helper processes keep the old trust state alive.
+    - **Firefox:** Firefox maintains its own certificate store separate from the operating system. Even after installing the CA at the OS level, you must import it manually into Firefox:
+      1. Open **Settings** → **Privacy & Security** → **Certificates** → **View Certificates**.
+      2. Go to the **Authorities** tab and click **Import**.
+      3. Select `ca/ca.crt` from the project folder.
+      4. Check **Trust this CA to identify websites** and click **OK**.
+      5. Restart Firefox.
+
+    <Tip>
+      Run `python3 main.py --install-cert` to re-run the automatic installer at any time. It also attempts to import the certificate into detected Firefox profiles automatically.
+    </Tip>
+  </Accordion>
+
+  <Accordion title='"unauthorized" error in the proxy log'>
+    The Apps Script relay returns `{"e": "unauthorized"}` when the auth key in your relay request does not match the `AUTH_KEY` constant in `Code.gs`. This is the relay's way of rejecting unauthenticated requests.
+
+    **Fix:** Make sure the `auth_key` value in `config.json` is exactly identical to the `AUTH_KEY` string in your deployed `Code.gs` — same case, no extra spaces or quotes.
+
+    ```json
+    {
+      "auth_key": "your-secret-password-here"
+    }
+    ```
+
+    ```javascript
+    const AUTH_KEY = "your-secret-password-here";
+    ```
+
+    If you recently changed `AUTH_KEY` in `Code.gs`, remember that you must also create a **new deployment** in Apps Script — just saving the script file does not update the live version.
+  </Accordion>
+
+  <Accordion title='Connection timeout when browsing'>
+    A timeout means the proxy could not reach the Google infrastructure it uses as a relay.
+
+    **Possible causes and fixes:**
+
+    - **Wrong `google_ip`:** Try a different IP address in the `google_ip` field of `config.json`. The default `216.239.38.120` is one of Google's anycast addresses; others in the `216.239.x.x` range may work better from your location.
+    - **Local internet issue:** Verify that your internet connection is working outside of the proxy (for example, via Telegram, which bypasses the proxy).
+    - **Firewall blocking port 443:** Some networks block outbound TLS entirely. Check whether you can reach `https://www.google.com` directly in a browser without the proxy active.
+
+    Enable `DEBUG` logging to see exactly where the connection is failing:
+
+    ```bash
+    python3 main.py --log-level DEBUG
+    ```
+  </Accordion>
+
+  <Accordion title='Browsing is slow'>
+    Each relay request passes through Google Apps Script, which introduces latency. A single Apps Script deployment also has daily quota limits that slow down under heavy use.
+
+    **Fix:** Deploy `Code.gs` to multiple separate Google Apps Script projects and configure all their deployment IDs in `config.json`:
+
+    ```json
+    {
+      "script_ids": [
+        "DEPLOYMENT_ID_1",
+        "DEPLOYMENT_ID_2",
+        "DEPLOYMENT_ID_3"
+      ]
+    }
+    ```
+
+    The proxy distributes requests across the IDs using a stable hash per target host, so sessions stay consistent while quota is spread across all deployments.
+
+    <Tip>
+      If the optional `h2` package is installed, the proxy uses HTTP/2 multiplexing to share a single TLS connection across all concurrent requests, which significantly reduces per-request overhead. Install it with:
+
+      ```bash
+      pip install h2
+      ```
+    </Tip>
+  </Accordion>
+
+  <Accordion title='"502 Bad JSON" error'>
+    This error means the proxy received an unexpected response from Apps Script — typically an HTML error page instead of the expected JSON payload.
+
+    **Common causes:**
+
+    | Cause | Fix |
+    |-------|-----|
+    | Wrong `script_id` in `config.json` | Copy the Deployment ID again from Apps Script — not the project ID, but the ID shown after clicking **Deploy → Manage deployments** |
+    | Apps Script daily quota exhausted | Wait until the quota resets (midnight Pacific time) or add more deployments via `script_ids` |
+    | Code.gs was edited but not redeployed | Open Apps Script, click **Deploy → New deployment**, and update `script_id` in `config.json` with the new ID |
+
+    <Warning>
+      Editing `Code.gs` and clicking **Save** does not update the live deployment. You must always create a **new deployment** after any code change, then update your `config.json` with the new deployment ID.
+    </Warning>
+  </Accordion>
+
+  <Accordion title='Missing "cryptography" package error'>
+    In `apps_script` mode the proxy requires the `cryptography` Python package to generate and sign HTTPS certificates for local MITM interception. If it is not installed, the proxy exits immediately with an error.
+
+    **Fix:**
+
+    ```bash
+    pip install cryptography
+    ```
+
+    Or install all dependencies at once:
+
+    ```bash
+    pip install -r requirements.txt
+    ```
+
+    If you cannot reach PyPI directly, use the mirror listed in the setup guide:
+
+    ```bash
+    pip install cryptography -i https://mirror-pypi.runflare.com/simple/ --trusted-host mirror-pypi.runflare.com
+    ```
+  </Accordion>
+
+  <Accordion title='SOCKS5 listener fails to start'>
+    If you see a message like `SOCKS5 listener failed on 127.0.0.1:1080`, another application is already using port 1080 on your machine.
+
+    **Fix:** Use a different port with the `--socks5-port` flag:
+
+    ```bash
+    python3 main.py --socks5-port 1081
+    ```
+
+    Or set `socks5_port` in `config.json`:
+
+    ```json
+    {
+      "socks5_port": 1081
+    }
+    ```
+
+    If you do not need SOCKS5, you can disable it entirely:
+
+    ```bash
+    python3 main.py --disable-socks5
+    ```
+
+    <Note>
+      The HTTP proxy on port 8085 is not affected by a SOCKS5 startup failure. Your browser proxy settings will still work through the HTTP port.
+    </Note>
+  </Accordion>
+
+  <Accordion title='Need more detail to diagnose a problem'>
+    By default the proxy logs at `INFO` level. To see every relay request, connection pool event, and response detail, switch to `DEBUG`:
+
+    ```bash
+    python3 main.py --log-level DEBUG
+    ```
+
+    Or set it permanently in `config.json`:
+
+    ```json
+    {
+      "log_level": "DEBUG"
+    }
+    ```
+
+    `DEBUG` output is verbose — use it to identify the exact point of failure, then switch back to `INFO` for normal use.
+  </Accordion>
+
+</AccordionGroup>
+
+<Note>
+  For the latest news, known issues, and community support, join the official Telegram channel: [t.me/masterdnsvpn](https://t.me/masterdnsvpn).
+</Note>

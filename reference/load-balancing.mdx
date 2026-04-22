@@ -1,0 +1,113 @@
+---
+title: "Load balancing across Apps Script deployments"
+description: "How MasterHttpRelayVPN distributes traffic across multiple Apps Script deployments using stable per-host SHA-1 routing and round-robin fallback."
+---
+
+Each Google Apps Script deployment has its own daily quota. When a single deployment's quota is exhausted, requests start failing. You can multiply your effective quota — and improve throughput — by deploying `Code.gs` to several Apps Script projects and registering all of their Deployment IDs in `config.json`. The proxy then distributes traffic across all of them automatically.
+
+## How routing works
+
+When you provide a `script_ids` array, the proxy uses two complementary strategies to distribute requests:
+
+### Stable per-host routing
+
+For each request the proxy extracts the target hostname (for example, `api.example.com`) and computes a SHA-1 hash of it. It then maps that hash deterministically to one of the script IDs in your array. The same hostname always resolves to the same deployment.
+
+This matters because some websites use session cookies, TLS session tickets, or server-side rate limiting that is sensitive to the relay endpoint changing between requests. Consistent routing per hostname prevents these issues.
+
+The relevant code in `domain_fronter.py`:
+
+```python
+digest = hashlib.sha1(key.encode("utf-8")).digest()
+idx = int.from_bytes(digest[:4], "big") % len(self._script_ids)
+return self._script_ids[idx]
+```
+
+### Round-robin fallback
+
+When there is no target hostname available — for example, during pool warmup pings and keepalive requests — the proxy falls back to a simple round-robin counter across your script IDs. This ensures background traffic still distributes evenly.
+
+## Configuring load balancing
+
+<Steps>
+  <Step title="Deploy Code.gs multiple times">
+    Open [Google Apps Script](https://script.google.com/) and create a separate project for each deployment you want. In each project, paste the full contents of `Code.gs`, set the same `AUTH_KEY` value in each, then click **Deploy → New deployment → Web app**. Copy the Deployment ID from each project.
+  </Step>
+
+  <Step title="Collect all Deployment IDs">
+    Each Deployment ID is a long alphanumeric string that looks like:
+
+    ```
+    AKfycbw...
+    ```
+
+    You need at least two IDs to enable load balancing.
+  </Step>
+
+  <Step title="Add script_ids to config.json">
+    Replace the single `script_id` key in your `config.json` with a `script_ids` array:
+
+    ```json
+    {
+      "mode": "apps_script",
+      "auth_key": "your-secret",
+      "script_ids": [
+        "DEPLOYMENT_ID_1",
+        "DEPLOYMENT_ID_2",
+        "DEPLOYMENT_ID_3"
+      ]
+    }
+    ```
+
+    The proxy accepts both `script_id` (string) and `script_ids` (array). If both are present, `script_ids` takes precedence.
+  </Step>
+
+  <Step title="Restart the proxy">
+    Stop and restart `python3 main.py`. On startup the proxy logs each registered script:
+
+    ```
+    Script IDs : 3 scripts (sticky per-host)
+      [1] DEPLOYMENT_ID_1
+      [2] DEPLOYMENT_ID_2
+      [3] DEPLOYMENT_ID_3
+    ```
+  </Step>
+</Steps>
+
+## Performance implications
+
+<CardGroup cols={2}>
+  <Card title="More quota">
+    Each Apps Script deployment has its own daily request quota. Three deployments means roughly three times the quota before you hit limits.
+  </Card>
+  <Card title="More throughput">
+    Concurrent requests to different hostnames can be served by different deployments simultaneously, reducing queuing.
+  </Card>
+  <Card title="Fault tolerance">
+    If one deployment's quota is exhausted or temporarily unavailable, traffic that hashes to other IDs continues unaffected.
+  </Card>
+  <Card title="Shared connection pool">
+    All deployments share a single pool of up to 50 TLS connections to Google's infrastructure. Adding more script IDs does not increase the connection count — it increases the number of distinct relay endpoints available over those connections.
+  </Card>
+</CardGroup>
+
+## Connection pool
+
+Regardless of how many script IDs you configure, the proxy maintains a shared pool of up to **50 TLS connections** to `216.239.38.120` (or your configured `google_ip`). Connections are reused across requests with a TTL of 45 seconds. When the pool drops below 15 idle connections, a background task opens new ones proactively.
+
+When HTTP/2 is available (requires `pip install h2`), all requests share a **single** multiplexed HTTP/2 connection instead of the H1 pool. Each script ID is still reached as a distinct path on that one connection.
+
+## Updating a deployment
+
+If you change `Code.gs`, you must create a **new deployment** in Google Apps Script (not just save the file). Editing existing code without redeploying does not update the live version.
+
+After creating new deployments:
+
+1. Copy the new Deployment IDs.
+2. Update the `script_ids` array in `config.json`.
+3. Restart the proxy.
+
+<Warning>
+  If you only update the code without creating a new deployment and updating your
+  config, the proxy continues sending traffic to the old version.
+</Warning>

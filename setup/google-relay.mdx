@@ -1,0 +1,124 @@
+---
+title: 'Deploy the Google Apps Script relay'
+description: 'Create a free Google Apps Script project, paste Code.gs, set your secret key, and deploy it as a web app to get your relay Deployment ID.'
+---
+
+The Google Apps Script relay is the server-side component of MasterHttpRelayVPN. It runs entirely inside Google's infrastructure for free, fetches target websites on your behalf, and returns the responses through Google's trusted domain. You deploy it once and paste the resulting Deployment ID into your local `config.json`.
+
+## Create and deploy the relay
+
+<Steps>
+  <Step title="Open Google Apps Script">
+    Go to [script.google.com](https://script.google.com) and sign in with your Google account. Click **New project** to create a blank project.
+  </Step>
+
+  <Step title="Paste Code.gs">
+    Select all the default code in the editor and delete it. Open the `Code.gs` file from the MasterHttpRelayVPN project, copy its entire contents, and paste them into the editor.
+  </Step>
+
+  <Step title="Change the AUTH_KEY">
+    Find the following line near the top of the file and replace the placeholder with a strong secret of your own choosing:
+
+    ```javascript
+    const AUTH_KEY = "CHANGE_ME_TO_A_STRONG_SECRET";
+    ```
+
+    <Warning>
+      Never deploy with the default `AUTH_KEY` value. Anyone who knows the key can use your relay to fetch arbitrary URLs. Use a long, random string and keep it private — you will enter the same value as `auth_key` in `config.json`.
+    </Warning>
+  </Step>
+
+  <Step title="Deploy as a web app">
+    Click **Deploy** → **New deployment**. In the dialog that opens:
+
+    - **Type:** Web app
+    - **Execute as:** Me
+    - **Who has access:** Anyone
+
+    Click **Deploy** and authorise the requested permissions when prompted.
+  </Step>
+
+  <Step title="Copy the Deployment ID">
+    After deployment succeeds, Google shows a **Deployment ID** — a long alphanumeric string. Copy it; you will paste it into `config.json` as `script_id`.
+  </Step>
+</Steps>
+
+## Updating the relay after edits
+
+If you ever change `Code.gs`, editing the source alone does **not** update the live endpoint. You must click **Deploy** → **New deployment** to create a fresh deployment, then update `script_id` in `config.json` with the new Deployment ID. Reusing the old ID after a code change will serve the previous version of the script.
+
+## Load balancing with multiple scripts
+
+A single Apps Script project has a daily URL-fetch quota. If you hit quota limits or want faster parallel throughput, deploy `Code.gs` to several different Google accounts or projects and list all of their Deployment IDs in `config.json`:
+
+```json
+{
+  "script_ids": [
+    "DEPLOYMENT_ID_1",
+    "DEPLOYMENT_ID_2",
+    "DEPLOYMENT_ID_3"
+  ]
+}
+```
+
+The proxy distributes requests across the scripts using a sticky-per-host strategy, so a single website consistently routes through one script while different sites spread across the pool. Full details are in the [load balancing reference](/reference/load-balancing).
+
+## How Code.gs handles requests
+
+### The doPost entry point
+
+Every request from your local proxy arrives as an HTTP POST to the `doPost` function:
+
+```javascript
+function doPost(e) {
+  try {
+    var req = JSON.parse(e.postData.contents);
+    if (req.k !== AUTH_KEY) return _json({ e: "unauthorized" });
+
+    // Batch mode: { k, q: [...] }
+    if (Array.isArray(req.q)) return _doBatch(req.q);
+
+    // Single mode
+    return _doSingle(req);
+  } catch (err) {
+    return _json({ e: String(err) });
+  }
+}
+```
+
+The script first validates the `k` field against `AUTH_KEY`. It then dispatches to one of two modes.
+
+### Single request format
+
+A single request carries the method, URL, headers, and an optional base64-encoded body:
+
+```json
+{ "k": "<auth_key>", "m": "GET", "u": "https://example.com", "h": {}, "b": null }
+```
+
+The response is `{ "s": <status>, "h": <headers>, "b": "<base64 body>" }`.
+
+### Batch request format (fetchAll)
+
+When the proxy sends multiple sub-requests at once, it uses the batch envelope `{ k, q: [...] }`. The script delegates to `_doBatch`, which calls `UrlFetchApp.fetchAll()` — Google's parallel fetch API — so all URLs in the batch are retrieved simultaneously inside Google's infrastructure:
+
+```json
+{
+  "k": "<auth_key>",
+  "q": [
+    { "m": "GET", "u": "https://example.com/page" },
+    { "m": "GET", "u": "https://cdn.example.com/asset.js" }
+  ]
+}
+```
+
+The response mirrors the array: `{ "q": [{ "s": 200, "h": {}, "b": "..." }, ...] }`.
+
+### /dev vs /exec URL fast path
+
+Google Apps Script deployments are accessible at two URL patterns:
+
+- `/exec` — a **versioned deployment** URL tied to a specific deployment snapshot. This is the standard production path; requests follow a redirect before reaching your code.
+- `/dev` — the **head deployment**, always runs the latest saved code. Accessible only to the script owner. When available, this path skips the redirect step and saves approximately 400 ms per request.
+
+MasterHttpRelayVPN probes the `/dev` endpoint on startup to check whether it responds without a redirect. If it does (you are the project owner), all subsequent requests use `/dev` automatically for the speed benefit. Otherwise the proxy falls back to `/exec` for all requests. Because `/exec` is pinned to the snapshot you created at deploy time, you must create a new deployment whenever you update `Code.gs`.

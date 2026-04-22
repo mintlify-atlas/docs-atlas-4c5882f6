@@ -1,0 +1,65 @@
+---
+title: 'Domain Fronting mode: Cloudflare Worker relay'
+description: 'Hide your traffic behind an allowed SNI domain while routing to a Cloudflare Worker relay, with a WebSocket tunnel for HTTPS and HTTP forwarding.'
+---
+
+Domain Fronting mode routes your traffic through a Cloudflare Worker relay. The TLS handshake advertises a permitted domain in the SNI field — the value of `front_domain` — while the encrypted `Host` header points to your Cloudflare Worker at `worker_host`. A deep packet inspection firewall sees the allowed SNI domain and passes the connection; Cloudflare's edge then routes it to your Worker based on the Host header.
+
+This mode does not decrypt HTTPS traffic. It establishes a WebSocket-based TCP tunnel for `CONNECT` requests and uses HTTP forwarding for plain HTTP traffic.
+
+## How it works
+
+<Steps>
+  <Step title="Browser sends CONNECT or HTTP request">
+    Your browser connects to the local proxy. HTTPS destinations send a `CONNECT` request; plain HTTP arrives as a standard request.
+  </Step>
+  <Step title="Proxy opens a fronted TLS connection">
+    The proxy connects to `front_domain` with the TLS SNI extension set to `front_domain`. From the network's perspective this looks like an ordinary connection to an unblocked domain.
+  </Step>
+  <Step title="Host header routes to your Worker">
+    Inside the TLS session the proxy sets the HTTP `Host` header to `worker_host`. Cloudflare reads the Host header and routes the request to your Worker.
+  </Step>
+  <Step title="WebSocket tunnel for HTTPS">
+    For `CONNECT` requests the proxy sends a WebSocket upgrade request to `/tunnel?host=...&port=...`. After the `101 Switching Protocols` response the proxy pipes raw bytes between the browser and your Worker over the WebSocket connection.
+  </Step>
+  <Step title="HTTP forwarding for plain HTTP">
+    For plain HTTP requests the proxy wraps the raw HTTP request in a `POST` to the relay's `/forward` endpoint and returns the response body to the browser.
+  </Step>
+</Steps>
+
+## What you need
+
+- A Cloudflare Worker that handles WebSocket connections at `/tunnel?host=...&port=...` and HTTP forwarding at `/forward`.
+- The `workers.dev` hostname (or custom domain) of your Worker, set as `worker_host`.
+- A `front_domain` value whose SNI is allowed by the network filter. This must be a domain that Cloudflare also serves (so the TLS certificate is valid).
+
+## Configuration
+
+```json
+{
+  "mode": "domain_fronting",
+  "front_domain": "allowed-domain.example.com",
+  "worker_host": "your-worker.your-subdomain.workers.dev",
+  "auth_key": "your-secret-password-here",
+  "listen_host": "127.0.0.1",
+  "listen_port": 8085,
+  "socks5_enabled": true,
+  "socks5_port": 1080,
+  "log_level": "INFO",
+  "verify_ssl": true
+}
+```
+
+| Field | Description |
+|---|---|
+| `front_domain` | SNI value sent in the TLS handshake. Must be a Cloudflare-served domain that is not blocked. |
+| `worker_host` | Hostname of your Cloudflare Worker. Sent as the HTTP `Host` header inside the encrypted tunnel. |
+| `auth_key` | Shared secret validated by your Worker. |
+
+<Note>
+  No CA certificate is needed in this mode. The proxy does not intercept HTTPS — it pipes raw TLS bytes from the browser through the WebSocket tunnel to your Worker.
+</Note>
+
+<Warning>
+  Domain fronting depends on the CDN routing traffic by Host header inside TLS. Cloudflare's behavior in this area may change. Verify that your chosen `front_domain` and `worker_host` combination works before deploying.
+</Warning>

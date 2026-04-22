@@ -1,0 +1,81 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "MasterHttpRelayVPN",
+  "projectDescription": "A free, serverless censorship-bypass proxy that hides your internet traffic behind trusted Google infrastructure using domain fronting and a Google Apps Script relay.",
+  "theme": "palm",
+  "primaryColor": "#26a5e4",
+  "lightColor": "#6fc3ed",
+  "darkColor": "#4c4c4c",
+  "navigation": {
+    "groups": [
+      {
+        "group": "Get Started",
+        "pages": [
+          "introduction",
+          "quickstart"
+        ]
+      },
+      {
+        "group": "Setup",
+        "pages": [
+          "setup/google-relay",
+          "setup/configuration",
+          "setup/browser",
+          "setup/certificate"
+        ]
+      },
+      {
+        "group": "Relay Modes",
+        "pages": [
+          "modes/overview",
+          "modes/apps-script",
+          "modes/google-fronting",
+          "modes/domain-fronting",
+          "modes/custom-domain"
+        ]
+      },
+      {
+        "group": "Reference",
+        "pages": [
+          "reference/cli",
+          "reference/configuration",
+          "reference/load-balancing",
+          "reference/architecture"
+        ]
+      },
+      {
+        "group": "Guides",
+        "pages": [
+          "guides/troubleshooting",
+          "guides/security"
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Domain fronting via Google infrastructure — hides traffic behind google.com SNI",
+    "Google Apps Script relay — free, no VPS or server required",
+    "HTTP and SOCKS5 proxy listeners on localhost",
+    "MITM certificate generation and auto-install for HTTPS interception",
+    "HTTP/2 multiplexing for higher throughput (single shared TLS connection)",
+    "Request batching via Apps Script fetchAll() for concurrent traffic",
+    "Parallel range downloads for large files",
+    "SNI rewriting for YouTube, Google services, and other blocked domains",
+    "Response caching for static assets (50 MB LRU cache)",
+    "Multiple relay modes: apps_script, google_fronting, domain_fronting, custom_domain",
+    "Load balancing across multiple Apps Script deployments",
+    "Cross-platform CA certificate installer (Windows, macOS, Linux, Firefox)"
+  ],
+  "publicApiSurface": [
+    "python3 main.py — start the proxy",
+    "python3 main.py -p <port> — override HTTP listen port",
+    "python3 main.py --socks5-port <port> — override SOCKS5 port",
+    "python3 main.py --disable-socks5 — disable SOCKS5 listener",
+    "python3 main.py --log-level DEBUG|INFO|WARNING|ERROR — set log verbosity",
+    "python3 main.py -c <path> — use alternate config file",
+    "python3 main.py --install-cert — install MITM CA certificate and exit",
+    "python3 main.py --no-cert-check — skip CA trust check on startup",
+    "config.json: mode, auth_key, script_id, script_ids, google_ip, front_domain, listen_host, listen_port, socks5_enabled, socks5_port, verify_ssl, worker_host, custom_domain, direct_google_exclude, direct_google_allow, hosts",
+    "Code.gs: doPost(e) — Google Apps Script relay endpoint (single and batch modes)"
+  ]
+}
